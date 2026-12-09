@@ -1,0 +1,83 @@
+/* Hamzeh Center - style.css */
+
+:root {
+  --navy: #0f2744;
+  --navy-2: #16365c;
+  --navy-3: #1f4a7a;
+  --teal: #0fa3a3;
+  --teal-dark: #0b7f80;
+  --teal-soft: #e0f5f5;
+  --bg: #f2f6fa;
+  --surface: #ffffff;
+  --text: #16263a;
+  --muted: #64748b;
+  --border: #dde5ee;
+  --success: #15803d;
+  --success-soft: #dcfce7;
+  --danger: #dc2626;
+  --danger-soft: #fee2e2;
+  --warning: #b45309;
+  --warning-soft: #fef3c7;
+  --info: #1d4ed8;
+  --info-soft: #dbeafe;
+  --gray-soft: #e9eef4;
+  --radius: 16px;
+  --radius-sm: 10px;
+  --shadow: 0 4px 16px rgba(15, 39, 68, 0.08);
+  --shadow-lg: 0 12px 32px rgba(15, 39, 68, 0.2);
+  --topbar-h: 56px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --font: "Vazirmatn", "Vazir", "IRANSans", "Noto Sans Arabic", "Segoe UI", Tahoma, Roboto, sans-serif;
+}
+
+/* ---------- پایه ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--text);
+  background: var(--bg);
+  direction: rtl;
+  text-align: right;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+h1, h2, h3, h4, p { margin: 0; }
+ul { margin: 0; padding: 0; list-style: none; }
+button, input, select, textarea { font-family: inherit; font-size: 16px; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--teal-dark); }
+:focus-visible { outline: 3px solid rgba(15, 163, 163, 0.45); outline-offset: 2px; }
+
+/* ---------- انیمیشن‌ها ---------- */
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes slideUp { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes popIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- لوگو و صفحه بارگذاری ---------- */
+.brand-logo {
+  width: 64px; height: 64px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 20px;
+  background: linear-gradient(135deg, var(--teal), var(--teal-dark));
+  color: #fff; font-size: 32px; font-weight: 800; line-height: 1;
+  box-shadow: 0 8px 20px rgba(15, 163, 163, 0.35);
+  flex-shrink: 0;
+}
+.brand-logo-lg { width: 92px; height: 92px; font-size: 46px; border-radius: 28px; }
+.brand-logo-sm { width: 44px; height: 44px; font-size: 22px; border-radius: 14px; box-shadow: none; }
+
+.splash {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 300;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: lin
