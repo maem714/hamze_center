@@ -220,4 +220,290 @@
     });
   }
 
-  /* ---------- قفل تلاش‌های 
+  /* ---------- قفل تلاش‌های ناموفق ---------- */
+
+  function failKey(username) { return _failKey + (username || '').toLowerCase(); }
+
+  function getFailInfo(username) {
+    try {
+      var raw = localStorage.getItem(failKey(username));
+      return raw ? JSON.parse(raw) : { count: 0, until: 0 };
+    } catch (e) { return { count: 0, until: 0 }; }
+  }
+
+  function recordFail(username) {
+    var info = getFailInfo(username);
+    info.count = (info.count || 0) + 1;
+    if (info.count >= MAX_ATTEMPTS) {
+      info.until = Date.now() + LOCKOUT_MS;
+    }
+    try { localStorage.setItem(failKey(username), JSON.stringify(info)); } catch (e) {}
+    return info;
+  }
+
+  function clearFail(username) {
+    try { localStorage.removeItem(failKey(username)); } catch (e) {}
+  }
+
+  function isLockedOut(username) {
+    var info = getFailInfo(username);
+    if (info.until && Date.now() < info.until) {
+      var mins = Math.ceil((info.until - Date.now()) / 60000);
+      return { locked: true, minutes: mins };
+    }
+    if (info.until && Date.now() >= info.until) {
+      clearFail(username);
+    }
+    return { locked: false };
+  }
+
+  /* ---------- نشست ---------- */
+
+  function saveSession(user) {
+    var sess = {
+      id:        user.id,
+      username:  user.username,
+      fullName:  user.fullName,
+      role:      user.role,
+      clientId:  user.clientId || null,
+      loginAt:   DB.nowISO()
+    };
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify(sess)); } catch (e) {}
+    _session = sess;
+    return sess;
+  }
+
+  function loadSession() {
+    if (_session) return _session;
+    try {
+      var raw = localStorage.getItem(SESSION_KEY);
+      if (raw) { _session = JSON.parse(raw); }
+    } catch (e) { _session = null; }
+    return _session;
+  }
+
+  function clearSession() {
+    _session = null;
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+  }
+
+  /* ---------- قفل خودکار ---------- */
+
+  function resetLockTimer() {
+    if (_lockTimer) clearTimeout(_lockTimer);
+    if (!_session) return;
+    _lockTimer = setTimeout(function () {
+      lockApp();
+    }, LOCK_AFTER);
+  }
+
+  function lockApp() {
+    if (_lockTimer) { clearTimeout(_lockTimer); _lockTimer = null; }
+    if (typeof _onLock === 'function') _onLock();
+  }
+
+  function setLockCallback(fn) { _onLock = fn; }
+
+  /* ثبت تحرک کاربر برای ری‌ست تایمر قفل */
+  function attachActivityListeners() {
+    var events = ['touchstart', 'touchend', 'mousedown', 'keydown', 'scroll'];
+    events.forEach(function (ev) {
+      document.addEventListener(ev, resetLockTimer, { passive: true });
+    });
+  }
+
+  /* ---------- مقداردهی اولیه ---------- */
+
+  /* اگر هیچ کاربری در پایگاه داده نبود یک مدیر پیش‌فرض می‌سازد */
+  function ensureDefaultAdmin() {
+    return DB.getAll(DB.STORES.users).then(function (users) {
+      if (users && users.length > 0) return null;
+      var salt = randomSalt();
+      return hashPassword('Admin@1234', salt).then(function (hash) {
+        return DB.add(DB.STORES.users, {
+          username:     'admin',
+          fullName:     'مدیر سیستم',
+          role:         ROLES.admin,
+          phone:        '',
+          specialty:    '',
+          active:       true,
+          passwordHash: hash,
+          salt:         salt,
+          clientId:     null
+        });
+      });
+    });
+  }
+
+  /* ---------- ورود ---------- */
+
+  function login(username, password) {
+    if (!username || !password) {
+      return Promise.reject(new Error('نام کاربری و رمز عبور الزامی است.'));
+    }
+
+    var uname = (username || '').trim().toLowerCase();
+
+    var lockStatus = isLockedOut(uname);
+    if (lockStatus.locked) {
+      return Promise.reject(new Error(
+        'حساب به مدت ' + lockStatus.minutes + ' دقیقه قفل شده است.'
+      ));
+    }
+
+    return DB.findOne(DB.STORES.users, 'username', uname).then(function (user) {
+      if (!user) {
+        recordFail(uname);
+        throw new Error('نام کاربری یا رمز عبور اشتباه است.');
+      }
+      if (!user.active) {
+        throw new Error('حساب کاربری غیرفعال است. با مدیر تماس بگیرید.');
+      }
+      return verifyPassword(password, user.salt, user.passwordHash).then(function (ok) {
+        if (!ok) {
+          var info = recordFail(uname);
+          var left = MAX_ATTEMPTS - (info.count || 0);
+          if (left > 0) {
+            throw new Error('رمز عبور اشتباه است. ' + left + ' تلاش باقی است.');
+          }
+          throw new Error('رمز عبور اشتباه است. حساب قفل شد.');
+        }
+        clearFail(uname);
+        var sess = saveSession(user);
+        resetLockTimer();
+        attachActivityListeners();
+        return sess;
+      });
+    });
+  }
+
+  /* ---------- ورود با تأیید قفل ---------- */
+
+  function unlockWithPassword(password) {
+    var sess = loadSession();
+    if (!sess) return Promise.reject(new Error('نشست فعالی پیدا نشد.'));
+    return DB.get(DB.STORES.users, sess.id).then(function (user) {
+      if (!user || !user.active) throw new Error('حساب کاربری معتبر نیست.');
+      return verifyPassword(password, user.salt, user.passwordHash).then(function (ok) {
+        if (!ok) {
+          recordFail(sess.username);
+          throw new Error('رمز عبور اشتباه است.');
+        }
+        clearFail(sess.username);
+        resetLockTimer();
+        return sess;
+      });
+    });
+  }
+
+  /* ---------- خروج ---------- */
+
+  function logout() {
+    if (_lockTimer) { clearTimeout(_lockTimer); _lockTimer = null; }
+    clearSession();
+  }
+
+  /* ---------- تغییر رمز عبور ---------- */
+
+  function changePassword(userId, oldPassword, newPassword) {
+    if (!newPassword || newPassword.length < 8) {
+      return Promise.reject(new Error('رمز عبور جدید باید حداقل ۸ کاراکتر باشد.'));
+    }
+    return DB.get(DB.STORES.users, userId).then(function (user) {
+      if (!user) throw new Error('کاربر پیدا نشد.');
+      return verifyPassword(oldPassword, user.salt, user.passwordHash).then(function (ok) {
+        if (!ok) throw new Error('رمز عبور فعلی اشتباه است.');
+        var salt = randomSalt();
+        return hashPassword(newPassword, salt).then(function (hash) {
+          return DB.update(DB.STORES.users, userId, {
+            passwordHash: hash,
+            salt: salt
+          });
+        });
+      });
+    });
+  }
+
+  /* تنظیم رمز عبور بدون نیاز به رمز قبلی (فقط مدیر) */
+  function setPassword(userId, newPassword) {
+    if (!newPassword || newPassword.length < 8) {
+      return Promise.reject(new Error('رمز عبور باید حداقل ۸ کاراکتر باشد.'));
+    }
+    var salt = randomSalt();
+    return hashPassword(newPassword, salt).then(function (hash) {
+      return DB.update(DB.STORES.users, userId, {
+        passwordHash: hash,
+        salt: salt
+      });
+    });
+  }
+
+  /* ---------- کنترل دسترسی ---------- */
+
+  function can(permission, record) {
+    var sess = _session || loadSession();
+    if (!sess) return false;
+    var role = sess.role;
+    var perms = PERMISSIONS[role];
+    if (!perms) return false;
+    var val = perms[permission];
+    if (val === true) return true;
+    if (!val) return false;
+    /* val === 'own' */
+    if (!record) return true;   /* برای نمایش دکمه‌ها قبل از لود داده */
+    if (role === ROLES.counselor) {
+      return record.counselorId === sess.id || record.createdBy === sess.id;
+    }
+    if (role === ROLES.client) {
+      return record.clientId === sess.clientId ||
+             record.id === sess.clientId ||
+             record.createdBy === sess.id;
+    }
+    return false;
+  }
+
+  function require(permission, record) {
+    if (!can(permission, record)) {
+      throw new Error('شما مجاز به انجام این عملیات نیستید.');
+    }
+  }
+
+  function currentUser() { return _session || loadSession(); }
+
+  function isLoggedIn() {
+    var sess = loadSession();
+    return !!(sess && sess.id && sess.role);
+  }
+
+  function roleLabel(role) { return ROLE_LABELS[role] || role || ''; }
+
+  /* ---------- خروجی ماژول ---------- */
+
+  global.Auth = {
+    ROLES:              ROLES,
+    ROLE_LABELS:        ROLE_LABELS,
+    PERMISSIONS:        PERMISSIONS,
+    hashPassword:       hashPassword,
+    verifyPassword:     verifyPassword,
+    randomSalt:         randomSalt,
+    ensureDefaultAdmin: ensureDefaultAdmin,
+    login:              login,
+    unlockWithPassword: unlockWithPassword,
+    logout:             logout,
+    lockApp:            lockApp,
+    setLockCallback:    setLockCallback,
+    resetLockTimer:     resetLockTimer,
+    changePassword:     changePassword,
+    setPassword:        setPassword,
+    can:                can,
+    require:            require,
+    currentUser:        currentUser,
+    isLoggedIn:         isLoggedIn,
+    roleLabel:          roleLabel,
+    loadSession:        loadSession,
+    clearSession:       clearSession
+  };
+
+})(window);
+
+/* پایان فایل auth.js */
