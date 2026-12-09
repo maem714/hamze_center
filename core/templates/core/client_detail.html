@@ -1,0 +1,158 @@
+{% extends "core/base.html" %}
+{% load jalali %}
+
+{% block heading %}پرونده مراجع: {{ client.full_name }}{% endblock %}
+
+{% block content %}
+<div class="grid">
+  <div class="card">
+    <div class="muted">نام و نام خانوادگی</div>
+    <div class="metric" style="font-size:20px">{{ client.full_name }}</div>
+  </div>
+  <div class="card">
+    <div class="muted">شماره تماس</div>
+    <div class="metric" style="font-size:20px">{{ client.phone }}</div>
+  </div>
+  <div class="card">
+    <div class="muted">تعداد نوبت‌ها</div>
+    <div class="metric">{{ appointments|length }}</div>
+  </div>
+</div>
+
+{% if role == "manager" or role == "secretary" %}
+<div class="card" style="margin-top:18px">
+  <h2>اطلاعات ثبت مراجع</h2>
+  <div class="tablewrap">
+    <table>
+      <tr><th>سال تولد</th><th>تاریخ ثبت</th><th>ثبت‌کننده</th></tr>
+      <tr>
+        <td>{% if client.birth_year %}{{ client.birth_year|fa_digits }}{% else %}ثبت نشده{% endif %}</td>
+        <td>{{ client.created_at|jalali:"%Y/%m/%d %H:%M" }}</td>
+        <td>{% if client.created_by %}{{ client.created_by.get_full_name|default:client.created_by.username }}{% else %}—{% endif %}</td>
+      </tr>
+    </table>
+  </div>
+  {% if client.notes %}<div style="margin-top:12px"><div class="muted">یادداشت اداری</div><p>{{ client.notes|linebreaksbr }}</p></div>{% endif %}
+</div>
+{% endif %}
+
+<div class="card" style="margin-top:18px">
+  <h2>تاریخچه جلسات و نوبت‌ها</h2>
+  <div class="tablewrap">
+    <table>
+      <tr><th>مشاور</th><th>زمان</th><th>نوع جلسه</th><th>مدت</th><th>شیوه</th><th>وضعیت</th></tr>
+      {% for a in appointments %}
+      <tr>
+        <td>{{ a.counselor }}</td>
+        <td>{{ a.starts_at|jalali:"%Y/%m/%d %H:%M" }}</td>
+        <td>{{ a.get_session_type_display }}</td>
+        <td>{{ a.duration_minutes|fa_digits }} دقیقه</td>
+        <td>{{ a.get_mode_display }}</td>
+        <td>{{ a.get_status_display }}</td>
+      </tr>
+      {% empty %}<tr><td colspan="6">سابقه‌ای ثبت نشده است.</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+
+{% if role == "manager" or role == "secretary" or role == "counselor" %}
+<div class="card" style="margin-top:18px">
+  <h2>یادداشت‌های محرمانه جلسات</h2>
+  {% for n in notes %}
+    <div style="padding:14px 0;border-bottom:1px solid #e7ebf2">
+      <div class="muted">
+        {{ n.created_at|jalali:"%Y/%m/%d %H:%M" }}
+        {% if role == "manager" or role == "secretary" %} — {{ n.counselor }}{% endif %}
+        {% if n.appointment %} — جلسه {{ n.appointment.starts_at|jalali:"%Y/%m/%d %H:%M" }}{% endif %}
+      </div>
+      <p>{{ n.body|linebreaksbr }}</p>
+      {% if role == "counselor" and n.counselor_id == request.user.staff_profile.id %}
+      <details style="margin-top:10px"><summary style="cursor:pointer;color:#315ee8">ویرایش یادداشت</summary>
+        <form method="post" action="{% url 'case_note_edit' client.pk n.pk %}">
+          {% csrf_token %}
+          <div class="field"><textarea name="body" rows="5" required maxlength="10000">{{ n.body }}</textarea></div>
+          <button class="btn gray" type="submit">ذخیره ویرایش</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+  {% empty %}<p class="muted">یادداشت محرمانه‌ای ثبت نشده است.</p>{% endfor %}
+</div>
+{% endif %}
+
+{% if role == "counselor" %}
+<div class="card" style="margin-top:18px">
+  <h2>ثبت یادداشت محرمانه جلسه</h2>
+  <form method="post" action="{% url 'case_note_create' client.pk %}">
+    {% csrf_token %}
+    <div class="field">
+      <label>جلسه مرتبط</label>
+      <select name="appointment">
+        <option value="">بدون اتصال به جلسه مشخص</option>
+        {% for a in appointments %}<option value="{{ a.pk }}">{{ a.starts_at|jalali:"%Y/%m/%d %H:%M" }} — {{ a.get_status_display }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field"><label>یادداشت</label><textarea name="body" rows="6" required maxlength="10000" placeholder="یادداشت تخصصی جلسه را وارد کنید..."></textarea></div>
+    <button class="btn">ذخیره یادداشت محرمانه</button>
+  </form>
+</div>
+{% endif %}
+
+{% if role == "manager" or role == "secretary" or role == "counselor" %}
+<div class="card" style="margin-top:18px">
+  <h2>گزارش تخصصی هر جلسه</h2>
+  <p class="muted">این گزارش‌ها محرمانه‌اند و برای مراجع نمایش داده نمی‌شوند.</p>
+  {% for a in appointments %}
+    {% if a.status == "done" %}
+    <div style="padding:16px 0;border-bottom:1px solid #e7ebf2">
+      <h3 style="font-size:15px;margin:0 0 10px">جلسه {{ a.starts_at|jalali:"%Y/%m/%d %H:%M" }} — {{ a.counselor }}</h3>
+      {% if a.session_report %}
+        {% if role == "manager" or role == "secretary" or a.session_report.counselor_id == request.user.staff_profile.id %}
+          <div class="muted">آخرین ویرایش: {{ a.session_report.updated_at|jalali:"%Y/%m/%d %H:%M" }}</div>
+          {% if a.session_report.session_summary %}<p><b>خلاصه جلسه:</b><br>{{ a.session_report.session_summary|linebreaksbr }}</p>{% endif %}
+          {% if a.session_report.interventions %}<p><b>مداخلات:</b><br>{{ a.session_report.interventions|linebreaksbr }}</p>{% endif %}
+          {% if a.session_report.client_response %}<p><b>بازخورد مراجع:</b><br>{{ a.session_report.client_response|linebreaksbr }}</p>{% endif %}
+          {% if a.session_report.homework %}<p><b>تمرین تا جلسه بعد:</b><br>{{ a.session_report.homework|linebreaksbr }}</p>{% endif %}
+          {% if a.session_report.next_session_plan %}<p><b>برنامه جلسه بعد:</b><br>{{ a.session_report.next_session_plan|linebreaksbr }}</p>{% endif %}
+        {% endif %}
+      {% else %}<p class="muted">هنوز گزارشی برای این جلسه ثبت نشده است.</p>{% endif %}
+      {% if role == "counselor" and a.counselor_id == request.user.staff_profile.id %}
+      <details style="margin-top:10px" {% if not a.session_report %}open{% endif %}>
+        <summary style="cursor:pointer;color:#315ee8">{% if a.session_report %}ویرایش گزارش جلسه{% else %}ثبت گزارش تخصصی{% endif %}</summary>
+        <form method="post" action="{% url 'session_report_save' client.pk a.pk %}">
+          {% csrf_token %}
+          <div class="field"><label>خلاصه جلسه</label><textarea name="session_summary" rows="3">{{ a.session_report.session_summary|default_if_none:"" }}</textarea></div>
+          <div class="field"><label>مداخلات و روش‌های به‌کاررفته</label><textarea name="interventions" rows="3">{{ a.session_report.interventions|default_if_none:"" }}</textarea></div>
+          <div class="field"><label>بازخورد و واکنش مراجع</label><textarea name="client_response" rows="3">{{ a.session_report.client_response|default_if_none:"" }}</textarea></div>
+          <div class="field"><label>تمرین یا پیگیری تا جلسه بعد</label><textarea name="homework" rows="3">{{ a.session_report.homework|default_if_none:"" }}</textarea></div>
+          <div class="field"><label>برنامه جلسه بعد</label><textarea name="next_session_plan" rows="3">{{ a.session_report.next_session_plan|default_if_none:"" }}</textarea></div>
+          <button class="btn" type="submit">ذخیره گزارش تخصصی</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    {% endif %}
+  {% empty %}<p class="muted">جلسه‌ای برای نمایش گزارش وجود ندارد.</p>{% endfor %}
+</div>
+{% endif %}
+
+{% if role == "manager" or role == "secretary" %}
+<div class="card" style="margin-top:18px">
+  <h2>تاریخچه پرداخت‌ها</h2>
+  <div class="tablewrap">
+    <table>
+      <tr><th>تاریخ پرداخت</th><th>مبلغ (ریال)</th><th>روش پرداخت</th><th>جلسه مرتبط</th><th>شماره پیگیری</th></tr>
+      {% for p in payments %}
+      <tr>
+        <td>{{ p.paid_at|jalali:"%Y/%m/%d %H:%M" }}</td>
+        <td>{{ p.amount|fa_digits }}</td>
+        <td>{{ p.get_method_display }}</td>
+        <td>{% if p.appointment %}{{ p.appointment.starts_at|jalali:"%Y/%m/%d %H:%M" }}{% else %}—{% endif %}</td>
+        <td>{{ p.reference|default:"—" }}</td>
+      </tr>
+      {% empty %}<tr><td colspan="5">پرداختی برای این مراجع ثبت نشده است.</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

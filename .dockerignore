@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.git/
+.gitignore
+.env
+*.sqlite3
+*.db
+*.dump
+*.sql
+backup.json
+backups/
+staticfiles/
+media/
+venv/
+.venv/
+*.log
