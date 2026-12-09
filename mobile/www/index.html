@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'">
+  <meta name="theme-color" content="#0f2744">
+  <meta name="color-scheme" content="light">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Hamzeh Center</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- صفحه بارگذاری اولیه -->
+  <div id="splash" class="splash">
+    <div class="brand-logo brand-logo-lg" aria-hidden="true">ح</div>
+    <h1 class="splash-title">مرکز مشاوره حمزه</h1>
+    <p class="splash-sub">Hamzeh Center</p>
+    <div class="spinner" role="status" aria-label="در حال بارگذاری"></div>
+  </div>
+
+  <!-- صفحه ورود و راه‌اندازی اولیه -->
+  <section id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo" aria-hidden="true">ح</div>
+        <h1 class="auth-title">مرکز مشاوره حمزه</h1>
+        <p class="auth-sub">Hamzeh Center</p>
+      </div>
+      <div id="auth-view"></div>
+    </div>
+  </section>
+
+  <!-- قفل برنامه -->
+  <section id="lock-screen" class="lock-screen" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo" aria-hidden="true">ح</div>
+        <h1 class="auth-title">برنامه قفل است</h1>
+        <p class="auth-sub">برای ادامه رمز عبور خود را وارد کنید</p>
+      </div>
+      <div id="lock-view"></div>
+    </div>
+  </section>
+
+  <!-- بدنه اصلی برنامه -->
+  <div id="app-shell" class="app-shell" hidden>
+
+    <header id="topbar" class="topbar">
+      <button id="menu-btn" class="icon-btn" type="button" aria-label="باز کردن منو" aria-controls="drawer" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <h1 id="page-title" class="page-title">داشبورد</h1>
+      <span id="sync-badge" class="sync-badge" title="وضعیت اتصال">آفلاین</span>
+      <button id="lock-btn" class="icon-btn" type="button" aria-label="قفل کردن برنامه">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </header>
+
+    <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+
+    <nav id="drawer" class="drawer" aria-label="منوی اصلی" aria-hidden="true">
+      <div class="drawer-head">
+        <div class="brand-logo brand-logo-sm" aria-hidden="true">ح</div>
+        <div id="drawer-user" class="drawer-user">
+          <strong id="user-name" class="user-name"></strong>
+          <span id="user-role" class="user-role"></span>
+        </div>
+        <button id="drawer-close" class="icon-btn icon-btn-light" type="button" aria-label="بستن منو">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <ul id="nav-list" class="nav-list"></ul>
+
+      <div class="drawer-foot">
+        <button id="logout-btn" class="btn btn-danger-outline btn-block" type="button">خروج از حساب</button>
+        <small id="app-version" class="app-version">Hamzeh Center - نسخه ۱.۰.۰</small>
+      </div>
+    </nav>
+
+    <main id="view" class="view" tabindex="-1"></main>
+
+  </div>
+
+  <!-- محل نمایش پنجره‌ها و پیام‌ها -->
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+
+  <noscript>
+    <div class="noscript-msg">برای اجرای این برنامه باید جاوااسکریپت فعال باشد.</div>
+  </noscript>
+
+  <script src="db.js"></script>
+  <script src="auth.js"></script>
+  <script src="sync.js"></script>
+  <script src="app.js"></script>
+</body>
+                                                                                  </html>
