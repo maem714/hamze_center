@@ -956,3 +956,1256 @@
 })(window);
 
 /* پایان بخش ۱ از ۳ فایل app.js */
+/* Hamzeh Center - app.js
+   بخش ۲ از ۳: مراجعان، کارکنان و نوبت‌ها */
+
+(function (global) {
+  'use strict';
+
+  var App = global.HC;
+
+  if (!App) {
+    throw new Error('بخش اول app.js بارگذاری نشده است.');
+  }
+
+  /* =========================================================
+     مراجعان
+     ========================================================= */
+
+  App.pages.clients = function () {
+    App.requirePermission('clients_view');
+
+    return App.getVisible(DB.STORES.clients).then(function (clients) {
+      clients.sort(function (a, b) {
+        return App.fullName(a).localeCompare(App.fullName(b), 'fa');
+      });
+
+      var list = clients.length
+        ? clients.map(function (client) {
+            return (
+              '<article class="list-item clickable client-row" ' +
+                'data-id="' + App.escape(client.id) + '">' +
+                '<div class="avatar">' +
+                  App.initial(App.fullName(client)) +
+                '</div>' +
+                '<div class="item-main">' +
+                  '<div class="item-title">' +
+                    App.escape(App.fullName(client)) +
+                  '</div>' +
+                  '<div class="item-sub">' +
+                    (client.phone
+                      ? '<span class="ltr">' + App.escape(client.phone) + '</span>'
+                      : 'شماره تماس ثبت نشده') +
+                    (client.birthYear
+                      ? ' • متولد ' + App.escape(client.birthYear)
+                      : '') +
+                  '</div>' +
+                '</div>' +
+                '<div class="item-meta">' +
+                  '<span>' + App.formatDate(client.createdAt, false) + '</span>' +
+                '</div>' +
+              '</article>'
+            );
+          }).join('')
+        : App.empty('هنوز مراجعه‌کننده‌ای ثبت نشده است.', '👥');
+
+      return (
+        '<section class="page">' +
+          '<div class="toolbar">' +
+            '<div class="grow">' +
+              '<input class="search-input" id="client-search" type="search" ' +
+                'placeholder="جست‌وجوی نام یا شماره تلفن">' +
+            '</div>' +
+          '</div>' +
+          '<div class="list" id="client-list">' + list + '</div>' +
+          (Auth.can('clients_add')
+            ? '<button class="fab" id="add-client" type="button" ' +
+                'aria-label="افزودن مراجع">+</button>'
+            : '') +
+        '</section>'
+      );
+    });
+  };
+
+  App.actions.clients = function () {
+    var search = App.$('#client-search');
+
+    if (search) {
+      search.addEventListener('input', function () {
+        var query = App.normalizeDigits(search.value)
+          .trim()
+          .toLowerCase();
+
+        App.$$('.client-row').forEach(function (row) {
+          var text = App.normalizeDigits(row.textContent).toLowerCase();
+          row.hidden = query && text.indexOf(query) === -1;
+        });
+      });
+    }
+
+    App.$$('.client-row').forEach(function (row) {
+      row.addEventListener('click', function () {
+        App.go('clientDetails', {
+          id: row.getAttribute('data-id')
+        });
+      });
+    });
+
+    var addButton = App.$('#add-client');
+
+    if (addButton) {
+      addButton.addEventListener('click', function () {
+        App.openClientForm();
+      });
+    }
+  };
+
+  App.openClientForm = function (client) {
+    App.requirePermission(client ? 'clients_edit' : 'clients_add', client);
+
+    var editing = !!client;
+
+    App.modal({
+      title: editing ? 'ویرایش مراجع' : 'افزودن مراجع',
+      fixed: true,
+      body:
+        '<form id="client-form" class="form" autocomplete="off">' +
+          '<div class="field">' +
+            '<label>نام و نام خانوادگی <span class="req">*</span></label>' +
+            '<input class="input" name="fullName" required maxlength="120" ' +
+              'value="' + App.escape(client ? App.fullName(client) : '') + '">' +
+          '</div>' +
+
+          '<div class="field-row">' +
+            '<div class="field">' +
+              '<label>شماره تلفن <span class="req">*</span></label>' +
+              '<input class="input input-ltr" name="phone" type="tel" required ' +
+                'inputmode="tel" maxlength="20" value="' +
+                App.escape(client ? client.phone || '' : '') + '">' +
+            '</div>' +
+            '<div class="field">' +
+              '<label>سال تولد</label>' +
+              '<input class="input input-ltr" name="birthYear" inputmode="numeric" ' +
+                'maxlength="4" value="' +
+                App.escape(client ? client.birthYear || '' : '') + '">' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="field">' +
+            '<label>توضیحات اولیه</label>' +
+            '<textarea class="input" name="initialNotes" maxlength="2000">' +
+              App.escape(client ? client.initialNotes || '' : '') +
+            '</textarea>' +
+          '</div>' +
+
+          '<div id="client-form-error" class="form-error" hidden></div>' +
+        '</form>',
+      footer:
+        '<button class="btn btn-ghost" type="button" data-close-modal>انصراف</button>' +
+        '<button class="btn btn-primary" type="button" id="save-client">ذخیره</button>'
+    });
+
+    var form = App.$('#client-form');
+    var save = App.$('#save-client');
+
+    save.addEventListener('click', function () {
+      if (!App.validateRequired(form)) return;
+
+      var data = App.formData(form);
+      var phone = App.normalizeDigits(data.phone).replace(/\s+/g, '');
+      var birthYear = App.normalizeDigits(data.birthYear);
+
+      if (!/^[+0-9][0-9-]{6,19}$/.test(phone)) {
+        App.toast('شماره تلفن معتبر نیست.', 'error');
+        return;
+      }
+
+      if (birthYear && !/^(13|14|19|20)\d{2}$/.test(birthYear)) {
+        App.toast('سال تولد معتبر نیست.', 'error');
+        return;
+      }
+
+      save.disabled = true;
+
+      var duplicateCheck = DB.getAll(DB.STORES.clients).then(function (rows) {
+        var duplicate = rows.find(function (row) {
+          return (
+            row.deleted !== true &&
+            row.id !== (client && client.id) &&
+            App.normalizeDigits(row.phone).replace(/\s+/g, '') === phone
+          );
+        });
+
+        if (duplicate) {
+          throw new Error('مراجعی با این شماره تلفن قبلاً ثبت شده است.');
+        }
+      });
+
+      duplicateCheck
+        .then(function () {
+          var payload = {
+            fullName: data.fullName,
+            phone: phone,
+            birthYear: birthYear,
+            initialNotes: data.initialNotes
+          };
+
+          if (editing) {
+            return DB.update(
+              DB.STORES.clients,
+              client.id,
+              payload,
+              Auth.currentUser().id
+            );
+          }
+
+          return DB.add(
+            DB.STORES.clients,
+            payload,
+            Auth.currentUser().id
+          );
+        })
+        .then(function () {
+          App.closeModal();
+          App.toast(
+            editing ? 'اطلاعات مراجع ویرایش شد.' : 'مراجع جدید ثبت شد.',
+            'success'
+          );
+          App.refresh();
+        })
+        .catch(function (error) {
+          save.disabled = false;
+          App.toast(error.message || 'ذخیره اطلاعات ممکن نشد.', 'error');
+        });
+    });
+  };
+
+  App.pages.clientDetails = function (params) {
+    App.requirePermission('clients_view');
+
+    return DB.get(DB.STORES.clients, params.id).then(function (client) {
+      if (!client || client.deleted === true) {
+        throw new Error('مراجع موردنظر پیدا نشد.');
+      }
+
+      return Promise.resolve(
+        App.visibleRecords(DB.STORES.clients, [client])
+      ).then(function (visible) {
+        if (!visible.length) {
+          throw new Error('دسترسی به این پرونده برای شما مجاز نیست.');
+        }
+
+        return Promise.all([
+          App.getVisible(DB.STORES.appointments),
+          App.getVisible(DB.STORES.payments),
+          App.getVisible(DB.STORES.notes),
+          App.getVisible(DB.STORES.reports),
+          DB.get(DB.STORES.users, client.createdBy)
+        ]).then(function (parts) {
+          var appointments = parts[0].filter(function (row) {
+            return row.clientId === client.id;
+          });
+
+          var payments = parts[1].filter(function (row) {
+            return row.clientId === client.id;
+          });
+
+          var notes = parts[2].filter(function (row) {
+            return row.clientId === client.id;
+          });
+
+          var reports = parts[3].filter(function (row) {
+            return row.clientId === client.id;
+          });
+
+          var creator = parts[4];
+
+          var appointmentList = appointments.length
+            ? appointments
+                .sort(function (a, b) {
+                  return String(b.startAt || b.date)
+                    .localeCompare(String(a.startAt || a.date));
+                })
+                .slice(0, 5)
+                .map(function (row) {
+                  return (
+                    '<div class="list-item">' +
+                      '<div class="item-main">' +
+                        '<div class="item-title">' +
+                          App.formatDate(
+                            row.startAt ||
+                            (row.date + 'T' + (row.time || '00:00')),
+                            true
+                          ) +
+                        '</div>' +
+                        '<div class="item-sub">' +
+                          App.escape(
+                            App.labels.sessionTypes[row.sessionType] ||
+                            row.sessionType ||
+                            'جلسه'
+                          ) +
+                        '</div>' +
+                      '</div>' +
+                      App.statusBadge(row.status) +
+                    '</div>'
+                  );
+                }).join('')
+            : App.empty('نوبتی برای این مراجع ثبت نشده است.', '📅');
+
+          return (
+            '<section class="page">' +
+              '<div class="card">' +
+                '<div class="card-head">' +
+                  '<h2 class="card-title">' +
+                    App.escape(App.fullName(client)) +
+                  '</h2>' +
+                  '<span class="badge badge-active">فعال</span>' +
+                '</div>' +
+
+                '<dl class="detail-list">' +
+                  '<div class="detail-row">' +
+                    '<dt>شماره تلفن</dt>' +
+                    '<dd class="ltr">' + App.escape(client.phone || 'ثبت نشده') + '</dd>' +
+                  '</div>' +
+                  '<div class="detail-row">' +
+                    '<dt>سال تولد</dt>' +
+                    '<dd>' + App.escape(client.birthYear || 'ثبت نشده') + '</dd>' +
+                  '</div>' +
+                  '<div class="detail-row">' +
+                    '<dt>تاریخ ثبت</dt>' +
+                    '<dd>' + App.formatDate(client.createdAt, true) + '</dd>' +
+                  '</div>' +
+                  '<div class="detail-row">' +
+                    '<dt>ثبت‌کننده</dt>' +
+                    '<dd>' + App.escape(App.fullName(creator)) + '</dd>' +
+                  '</div>' +
+                '</dl>' +
+
+                (client.initialNotes
+                  ? '<div class="divider"></div>' +
+                    '<div class="detail-block">' +
+                      '<h4>توضیحات اولیه</h4>' +
+                      '<p>' + App.escape(client.initialNotes) + '</p>' +
+                    '</div>'
+                  : '') +
+
+                '<div class="item-actions">' +
+                  (Auth.can('clients_edit', client)
+                    ? '<button class="btn btn-outline btn-sm" id="edit-client" ' +
+                        'type="button">ویرایش</button>'
+                    : '') +
+                  (Auth.can('appointments_add')
+                    ? '<button class="btn btn-primary btn-sm" id="client-new-appointment" ' +
+                        'type="button">ثبت نوبت</button>'
+                    : '') +
+                  (Auth.can('clients_delete', client)
+                    ? '<button class="btn btn-danger-outline btn-sm" id="delete-client" ' +
+                        'type="button">حذف</button>'
+                    : '') +
+                '</div>' +
+              '</div>' +
+
+              '<div class="stat-grid">' +
+                '<div class="stat-card">' +
+                  '<div class="stat-label">نوبت‌ها</div>' +
+                  '<div class="stat-value">' + App.formatNumber(appointments.length) + '</div>' +
+                '</div>' +
+                '<div class="stat-card stat-green">' +
+                  '<div class="stat-label">پرداخت‌ها</div>' +
+                  '<div class="stat-value">' + App.formatNumber(payments.length) + '</div>' +
+                '</div>' +
+                '<div class="stat-card stat-navy">' +
+                  '<div class="stat-label">یادداشت‌ها</div>' +
+                  '<div class="stat-value">' + App.formatNumber(notes.length) + '</div>' +
+                '</div>' +
+                '<div class="stat-card stat-amber">' +
+                  '<div class="stat-label">گزارش جلسات</div>' +
+                  '<div class="stat-value">' + App.formatNumber(reports.length) + '</div>' +
+                '</div>' +
+              '</div>' +
+
+              '<h3 class="section-title">آخرین نوبت‌ها</h3>' +
+              '<div class="list">' + appointmentList + '</div>' +
+            '</section>'
+          );
+        });
+      });
+    });
+  };
+
+  App.actions.clientDetails = function (params) {
+    DB.get(DB.STORES.clients, params.id).then(function (client) {
+      var edit = App.$('#edit-client');
+      var addAppointment = App.$('#client-new-appointment');
+      var remove = App.$('#delete-client');
+
+      if (edit) {
+        edit.addEventListener('click', function () {
+          App.openClientForm(client);
+        });
+      }
+
+      if (addAppointment) {
+        addAppointment.addEventListener('click', function () {
+          App.openAppointmentForm(null, client.id);
+        });
+      }
+
+      if (remove) {
+        remove.addEventListener('click', function () {
+          App.confirm(
+            'مراجع حذف شود؟ سوابق نوبت، مالی و پرونده او حذف نخواهند شد.',
+            function () {
+              App.requirePermission('clients_delete', client);
+
+              return DB.update(
+                DB.STORES.clients,
+                client.id,
+                { deleted: true },
+                Auth.currentUser().id
+              ).then(function () {
+                App.toast('مراجع از فهرست فعال حذف شد.', 'success');
+                App.go('clients');
+              });
+            },
+            true
+          );
+        });
+      }
+    });
+  };
+
+  /* =========================================================
+     کارکنان و مشاوران
+     ========================================================= */
+
+  App.pages.staff = function () {
+    App.requirePermission('users_view');
+
+    return DB.getAll(DB.STORES.users).then(function (users) {
+      users = users
+        .filter(App.isActiveRecord)
+        .sort(function (a, b) {
+          return App.fullName(a).localeCompare(App.fullName(b), 'fa');
+        });
+
+      var list = users.length
+        ? users.map(function (user) {
+            return (
+              '<article class="list-item staff-row" data-id="' +
+                App.escape(user.id) + '">' +
+                '<div class="avatar avatar-navy">' +
+                  App.initial(App.fullName(user)) +
+                '</div>' +
+                '<div class="item-main">' +
+                  '<div class="item-title">' +
+                    App.escape(App.fullName(user)) +
+                  '</div>' +
+                  '<div class="item-sub">' +
+                    App.escape(user.username) +
+                    (user.specialty
+                      ? ' • ' + App.escape(user.specialty)
+                      : '') +
+                  '</div>' +
+                  '<div class="item-actions">' +
+                    '<button class="btn btn-outline btn-sm edit-staff" ' +
+                      'type="button">ویرایش</button>' +
+                    '<button class="btn btn-ghost btn-sm toggle-staff" ' +
+                      'type="button">' +
+                      (user.active === false ? 'فعال‌کردن' : 'غیرفعال‌کردن') +
+                    '</button>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="item-meta">' +
+                  '<span class="badge badge-role">' +
+                    App.escape(Auth.roleLabel(user.role)) +
+                  '</span>' +
+                  '<span class="badge ' +
+                    (user.active === false ? 'badge-inactive' : 'badge-active') +
+                  '">' +
+                    (user.active === false ? 'غیرفعال' : 'فعال') +
+                  '</span>' +
+                '</div>' +
+              '</article>'
+            );
+          }).join('')
+        : App.empty('کاربری ثبت نشده است.', '🧑‍⚕️');
+
+      return (
+        '<section class="page">' +
+          '<div class="notice notice-info">' +
+            'مدیر و منشی دسترسی یکسان دارند. مشاور اجازه افزودن، ویرایش یا حذف مراجع را ندارد.' +
+          '</div>' +
+          '<div class="toolbar">' +
+            '<div class="grow">' +
+              '<input class="search-input" id="staff-search" type="search" ' +
+                'placeholder="جست‌وجوی نام، نام کاربری یا تخصص">' +
+            '</div>' +
+          '</div>' +
+          '<div class="list">' + list + '</div>' +
+          (Auth.can('users_add')
+            ? '<button class="fab" id="add-staff" type="button" ' +
+                'aria-label="افزودن کاربر">+</button>'
+            : '') +
+        '</section>'
+      );
+    });
+  };
+
+  App.actions.staff = function () {
+    var search = App.$('#staff-search');
+
+    if (search) {
+      search.addEventListener('input', function () {
+        var query = search.value.trim().toLowerCase();
+
+        App.$$('.staff-row').forEach(function (row) {
+          row.hidden = query &&
+            row.textContent.toLowerCase().indexOf(query) === -1;
+        });
+      });
+    }
+
+    var add = App.$('#add-staff');
+
+    if (add) {
+      add.addEventListener('click', function () {
+        App.openStaffForm();
+      });
+    }
+
+    App.$$('.staff-row').forEach(function (row) {
+      var id = row.getAttribute('data-id');
+      var edit = App.$('.edit-staff', row);
+      var toggle = App.$('.toggle-staff', row);
+
+      if (edit) {
+        edit.addEventListener('click', function () {
+          DB.get(DB.STORES.users, id).then(App.openStaffForm);
+        });
+      }
+
+      if (toggle) {
+        toggle.addEventListener('click', function () {
+          DB.get(DB.STORES.users, id).then(function (user) {
+            if (user.id === Auth.currentUser().id && user.active !== false) {
+              throw new Error('نمی‌توانید حساب فعال خودتان را غیرفعال کنید.');
+            }
+
+            return DB.update(
+              DB.STORES.users,
+              user.id,
+              { active: user.active === false },
+              Auth.currentUser().id
+            );
+          }).then(function () {
+            App.toast('وضعیت حساب تغییر کرد.', 'success');
+            App.refresh();
+          }).catch(function (error) {
+            App.toast(error.message, 'error');
+          });
+        });
+      }
+    });
+  };
+
+  App.openStaffForm = function (user) {
+    App.requirePermission(user ? 'users_edit' : 'users_add', user);
+
+    var editing = !!user;
+
+    App.modal({
+      title: editing ? 'ویرایش کاربر' : 'افزودن کاربر',
+      fixed: true,
+      body:
+        '<form id="staff-form" class="form" autocomplete="off">' +
+          '<div class="field">' +
+            '<label>نام و نام خانوادگی <span class="req">*</span></label>' +
+            '<input class="input" name="fullName" required maxlength="120" value="' +
+              App.escape(user ? App.fullName(user) : '') + '">' +
+          '</div>' +
+
+          '<div class="field-row">' +
+            '<div class="field">' +
+              '<label>نام کاربری <span class="req">*</span></label>' +
+              '<input class="input input-ltr" name="username" required ' +
+                'maxlength="50" autocomplete="off" value="' +
+                App.escape(user ? user.username || '' : '') + '">' +
+            '</div>' +
+            '<div class="field">' +
+              '<label>نقش <span class="req">*</span></label>' +
+              '<select class="input" name="role" required>' +
+                ['admin', 'secretary', 'counselor', 'client']
+                  .map(function (role) {
+                    return '<option value="' + role + '" ' +
+                      (user && user.role === role ? 'selected' : '') + '>' +
+                      App.escape(Auth.roleLabel(role)) +
+                    '</option>';
+                  }).join('') +
+              '</select>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="field-row">' +
+            '<div class="field">' +
+              '<label>شماره تماس</label>' +
+              '<input class="input input-ltr" name="phone" type="tel" value="' +
+                App.escape(user ? user.phone || '' : '') + '">' +
+            '</div>' +
+            '<div class="field">' +
+              '<label>تخصص</label>' +
+              '<input class="input" name="specialty" maxlength="120" value="' +
+                App.escape(user ? user.specialty || '' : '') + '">' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="field">' +
+            '<label>' + (editing ? 'رمز عبور جدید' : 'رمز عبور') +
+              (editing ? '' : ' <span class="req">*</span>') +
+            '</label>' +
+            '<input class="input input-ltr" name="password" type="password" ' +
+              (editing ? '' : 'required') +
+              ' minlength="8" autocomplete="new-password">' +
+            '<span class="field-hint">' +
+              (editing
+                ? 'اگر نمی‌خواهید رمز تغییر کند، این کادر را خالی بگذارید.'
+                : 'حداقل ۸ کاراکتر') +
+            '</span>' +
+          '</div>' +
+
+          '<label class="check-row">' +
+            '<input type="checkbox" name="active" ' +
+              (!user || user.active !== false ? 'checked' : '') + '>' +
+            '<span>حساب فعال باشد</span>' +
+          '</label>' +
+        '</form>',
+      footer:
+        '<button class="btn btn-ghost" type="button" data-close-modal>انصراف</button>' +
+        '<button class="btn btn-primary" type="button" id="save-staff">ذخیره</button>'
+    });
+
+    var form = App.$('#staff-form');
+    var save = App.$('#save-staff');
+
+    save.addEventListener('click', function () {
+      if (!App.validateRequired(form)) return;
+
+      var data = App.formData(form);
+      var username = App.normalizeDigits(data.username)
+        .trim()
+        .toLowerCase();
+
+      if (!/^[a-z0-9._-]{3,50}$/.test(username)) {
+        App.toast(
+          'نام کاربری باید حداقل ۳ کاراکتر و شامل حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشد.',
+          'error'
+        );
+        return;
+      }
+
+      if (data.password && data.password.length < 8) {
+        App.toast('رمز عبور باید حداقل ۸ کاراکتر باشد.', 'error');
+        return;
+      }
+
+      save.disabled = true;
+
+      DB.findOne(DB.STORES.users, 'username', username)
+        .then(function (existing) {
+          if (existing && (!user || existing.id !== user.id)) {
+            throw new Error('این نام کاربری قبلاً استفاده شده است.');
+          }
+
+          var payload = {
+            fullName: data.fullName,
+            username: username,
+            role: data.role,
+            phone: App.normalizeDigits(data.phone),
+            specialty: data.specialty,
+            active: !!data.active
+          };
+
+          if (editing) {
+            return DB.update(
+              DB.STORES.users,
+              user.id,
+              payload,
+              Auth.currentUser().id
+            ).then(function (updated) {
+              if (data.password) {
+                return Auth.setPassword(updated.id, data.password);
+              }
+              return updated;
+            });
+          }
+
+          var salt = Auth.randomSalt();
+
+          return Auth.hashPassword(data.password, salt).then(function (hash) {
+            payload.salt = salt;
+            payload.passwordHash = hash;
+            payload.clientId = null;
+
+            return DB.add(
+              DB.STORES.users,
+              payload,
+              Auth.currentUser().id
+            );
+          });
+        })
+        .then(function () {
+          App.closeModal();
+          App.toast('اطلاعات کاربر ذخیره شد.', 'success');
+          App.refresh();
+        })
+        .catch(function (error) {
+          save.disabled = false;
+          App.toast(error.message || 'ذخیره کاربر ممکن نشد.', 'error');
+        });
+    });
+  };
+
+  /* =========================================================
+     نوبت‌ها
+     ========================================================= */
+
+  App.pages.appointments = function () {
+    App.requirePermission('appointments_view');
+
+    return Promise.all([
+      App.getVisible(DB.STORES.appointments),
+      DB.getAll(DB.STORES.clients),
+      DB.getAll(DB.STORES.users)
+    ]).then(function (parts) {
+      var appointments = parts[0];
+      var clients = parts[1];
+      var users = parts[2];
+      var clientMap = {};
+      var userMap = {};
+
+      clients.forEach(function (row) {
+        clientMap[row.id] = row;
+      });
+
+      users.forEach(function (row) {
+        userMap[row.id] = row;
+      });
+
+      appointments.sort(function (a, b) {
+        var av = a.startAt || (a.date + 'T' + (a.time || '00:00'));
+        var bv = b.startAt || (b.date + 'T' + (b.time || '00:00'));
+        return String(bv).localeCompare(String(av));
+      });
+
+      var list = appointments.length
+        ? appointments.map(function (appointment) {
+            var client = clientMap[appointment.clientId];
+            var counselor = userMap[appointment.counselorId];
+            var dateValue = appointment.startAt ||
+              (appointment.date + 'T' + (appointment.time || '00:00'));
+
+            return (
+              '<article class="list-item appointment-row" data-id="' +
+                App.escape(appointment.id) + '" data-status="' +
+                App.escape(appointment.status) + '">' +
+                '<div class="avatar">' +
+                  App.initial(App.fullName(client)) +
+                '</div>' +
+                '<div class="item-main">' +
+                  '<div class="item-title">' +
+                    App.escape(App.fullName(client)) +
+                  '</div>' +
+                  '<div class="item-sub">' +
+                    App.formatDate(dateValue, true) +
+                    ' • ' +
+                    App.escape(App.fullName(counselor)) +
+                  '</div>' +
+                  '<div class="item-sub">' +
+                    App.escape(
+                      App.labels.sessionTypes[appointment.sessionType] ||
+                      appointment.sessionType ||
+                      'جلسه'
+                    ) +
+                    ' • ' +
+                    App.escape(
+                      App.labels.methods[appointment.method] ||
+                      appointment.method ||
+                      'حضوری'
+                    ) +
+                    ' • ' +
+                    App.formatNumber(appointment.duration || 60) +
+                    ' دقیقه' +
+                  '</div>' +
+                  '<div class="item-actions">' +
+                    (Auth.can('appointments_edit', appointment)
+                      ? '<button class="btn btn-outline btn-sm edit-appointment" ' +
+                          'type="button">ویرایش</button>'
+                      : '') +
+                    (Auth.can('appointments_approve', appointment) &&
+                      appointment.status === 'pending'
+                      ? '<button class="btn btn-success btn-sm approve-appointment" ' +
+                          'type="button">تأیید</button>' +
+                        '<button class="btn btn-danger-outline btn-sm reject-appointment" ' +
+                          'type="button">رد</button>'
+                      : '') +
+                    (Auth.can('appointments_edit', appointment) &&
+                      ['pending', 'approved'].indexOf(appointment.status) !== -1
+                      ? '<button class="btn btn-ghost btn-sm cancel-appointment" ' +
+                          'type="button">لغو</button>'
+                      : '') +
+                  '</div>' +
+                '</div>' +
+                '<div class="item-meta">' +
+                  App.statusBadge(appointment.status) +
+                '</div>' +
+              '</article>'
+            );
+          }).join('')
+        : App.empty('نوبتی ثبت نشده است.', '📅');
+
+      return (
+        '<section class="page">' +
+          '<div class="toolbar">' +
+            '<div class="grow">' +
+              '<input class="search-input" id="appointment-search" type="search" ' +
+                'placeholder="جست‌وجوی مراجع یا مشاور">' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="chips" id="appointment-filters">' +
+            '<button class="chip active" type="button" data-status="">همه</button>' +
+            '<button class="chip" type="button" data-status="pending">در انتظار</button>' +
+            '<button class="chip" type="button" data-status="approved">تأییدشده</button>' +
+            '<button class="chip" type="button" data-status="done">انجام‌شده</button>' +
+            '<button class="chip" type="button" data-status="cancelled">لغوشده</button>' +
+            '<button class="chip" type="button" data-status="rejected">ردشده</button>' +
+          '</div>' +
+
+          '<div class="list">' + list + '</div>' +
+
+          (Auth.can('appointments_add')
+            ? '<button class="fab" id="add-appointment" type="button" ' +
+                'aria-label="ثبت نوبت">+</button>'
+            : '') +
+        '</section>'
+      );
+    });
+  };
+
+  App.actions.appointments = function () {
+    var currentStatus = '';
+    var search = App.$('#appointment-search');
+
+    function applyFilters() {
+      var query = search
+        ? App.normalizeDigits(search.value).trim().toLowerCase()
+        : '';
+
+      App.$$('.appointment-row').forEach(function (row) {
+        var matchesText = !query ||
+          App.normalizeDigits(row.textContent)
+            .toLowerCase()
+            .indexOf(query) !== -1;
+
+        var matchesStatus = !currentStatus ||
+          row.getAttribute('data-status') === currentStatus;
+
+        row.hidden = !(matchesText && matchesStatus);
+      });
+    }
+
+    if (search) {
+      search.addEventListener('input', applyFilters);
+    }
+
+    App.$$('#appointment-filters .chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        App.$$('#appointment-filters .chip').forEach(function (row) {
+          row.classList.remove('active');
+        });
+
+        chip.classList.add('active');
+        currentStatus = chip.getAttribute('data-status') || '';
+        applyFilters();
+      });
+    });
+
+    var add = App.$('#add-appointment');
+
+    if (add) {
+      add.addEventListener('click', function () {
+        App.openAppointmentForm();
+      });
+    }
+
+    App.$$('.appointment-row').forEach(function (row) {
+      var id = row.getAttribute('data-id');
+
+      function changeStatus(status, decisionText) {
+        DB.get(DB.STORES.appointments, id)
+          .then(function (appointment) {
+            App.requirePermission('appointments_approve', appointment);
+
+            return DB.update(
+              DB.STORES.appointments,
+              id,
+              {
+                status: status,
+                decisionNotes: decisionText || ''
+              },
+              Auth.currentUser().id
+            );
+          })
+          .then(function () {
+            App.toast('وضعیت نوبت تغییر کرد.', 'success');
+            App.refresh();
+          })
+          .catch(function (error) {
+            App.toast(error.message, 'error');
+          });
+      }
+
+      var edit = App.$('.edit-appointment', row);
+      var approve = App.$('.approve-appointment', row);
+      var reject = App.$('.reject-appointment', row);
+      var cancel = App.$('.cancel-appointment', row);
+
+      if (edit) {
+        edit.addEventListener('click', function () {
+          DB.get(DB.STORES.appointments, id)
+            .then(App.openAppointmentForm);
+        });
+      }
+
+      if (approve) {
+        approve.addEventListener('click', function () {
+          changeStatus('approved', 'تأیید نوبت');
+        });
+      }
+
+      if (reject) {
+        reject.addEventListener('click', function () {
+          App.openDecisionModal(id, 'rejected');
+        });
+      }
+
+      if (cancel) {
+        cancel.addEventListener('click', function () {
+          App.openDecisionModal(id, 'cancelled');
+        });
+      }
+    });
+  };
+
+  App.openDecisionModal = function (appointmentId, status) {
+    App.modal({
+      title: status === 'rejected' ? 'رد درخواست نوبت' : 'لغو نوبت',
+      body:
+        '<div class="field">' +
+          '<label>توضیحات تصمیم‌گیری</label>' +
+          '<textarea class="input" id="decision-notes" maxlength="1000"></textarea>' +
+        '</div>',
+      footer:
+        '<button class="btn btn-ghost" type="button" data-close-modal>انصراف</button>' +
+        '<button class="btn btn-danger" type="button" id="save-decision">ثبت</button>'
+    });
+
+    App.$('#save-decision').addEventListener('click', function () {
+      var button = this;
+      var notes = App.$('#decision-notes').value.trim();
+
+      button.disabled = true;
+
+      DB.get(DB.STORES.appointments, appointmentId)
+        .then(function (appointment) {
+          App.requirePermission('appointments_edit', appointment);
+
+          return DB.update(
+            DB.STORES.appointments,
+            appointmentId,
+            {
+              status: status,
+              decisionNotes: notes
+            },
+            Auth.currentUser().id
+          );
+        })
+        .then(function () {
+          App.closeModal();
+          App.toast('وضعیت نوبت ثبت شد.', 'success');
+          App.refresh();
+        })
+        .catch(function (error) {
+          button.disabled = false;
+          App.toast(error.message, 'error');
+        });
+    });
+  };
+
+  App.openAppointmentForm = function (appointment, defaultClientId) {
+    var user = Auth.currentUser();
+
+    App.requirePermission(
+      appointment ? 'appointments_edit' : 'appointments_add',
+      appointment
+    );
+
+    Promise.all([
+      App.getVisible(DB.STORES.clients),
+      DB.getAll(DB.STORES.users)
+    ]).then(function (parts) {
+      var clients = parts[0].filter(App.isActiveRecord);
+      var counselors = parts[1].filter(function (row) {
+        return (
+          App.isActiveRecord(row) &&
+          row.active !== false &&
+          row.role === 'counselor'
+        );
+      });
+
+      if (!clients.length) {
+        throw new Error('ابتدا یک مراجع ثبت کنید.');
+      }
+
+      if (!counselors.length) {
+        throw new Error('ابتدا یک مشاور فعال ثبت کنید.');
+      }
+
+      var selectedClient = appointment
+        ? appointment.clientId
+        : defaultClientId || '';
+
+      var currentDate = appointment
+        ? appointment.date ||
+          String(appointment.startAt || '').slice(0, 10)
+        : App.today();
+
+      var currentTime = appointment
+        ? appointment.time ||
+          String(appointment.startAt || '').slice(11, 16)
+        : '';
+
+      App.modal({
+        title: appointment ? 'ویرایش نوبت' : 'ثبت نوبت',
+        fixed: true,
+        body:
+          '<form id="appointment-form" class="form">' +
+            '<div class="field">' +
+              '<label>مراجع <span class="req">*</span></label>' +
+              '<select class="input" name="clientId" required>' +
+                '<option value="">انتخاب کنید</option>' +
+                clients.map(function (client) {
+                  return '<option value="' + App.escape(client.id) + '" ' +
+                    (selectedClient === client.id ? 'selected' : '') + '>' +
+                    App.escape(App.fullName(client)) +
+                  '</option>';
+                }).join('') +
+              '</select>' +
+            '</div>' +
+
+            '<div class="field">' +
+              '<label>مشاور <span class="req">*</span></label>' +
+              '<select class="input" name="counselorId" required>' +
+                '<option value="">انتخاب کنید</option>' +
+                counselors.map(function (counselor) {
+                  return '<option value="' + App.escape(counselor.id) + '" ' +
+                    (appointment &&
+                      appointment.counselorId === counselor.id
+                      ? 'selected'
+                      : '') + '>' +
+                    App.escape(App.fullName(counselor)) +
+                    (counselor.specialty
+                      ? ' - ' + App.escape(counselor.specialty)
+                      : '') +
+                  '</option>';
+                }).join('') +
+              '</select>' +
+            '</div>' +
+
+            '<div class="field-row">' +
+              '<div class="field">' +
+                '<label>تاریخ <span class="req">*</span></label>' +
+                '<input class="input input-ltr" name="date" type="date" required ' +
+                  'value="' + App.escape(currentDate) + '">' +
+              '</div>' +
+              '<div class="field">' +
+                '<label>ساعت <span class="req">*</span></label>' +
+                '<input class="input input-ltr" name="time" type="time" required ' +
+                  'value="' + App.escape(currentTime) + '">' +
+              '</div>' +
+            '</div>' +
+
+            '<div class="field-row">' +
+              '<div class="field">' +
+                '<label>مدت جلسه</label>' +
+                '<select class="input" name="duration">' +
+                  [30, 45, 60, 75, 90, 120].map(function (minute) {
+                    var selected = Number(
+                      appointment ? appointment.duration || 60 : 60
+                    ) === minute;
+
+                    return '<option value="' + minute + '" ' +
+                      (selected ? 'selected' : '') + '>' +
+                      App.formatNumber(minute) + ' دقیقه</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+
+              '<div class="field">' +
+                '<label>نوع جلسه</label>' +
+                '<select class="input" name="sessionType">' +
+                  Object.keys(App.labels.sessionTypes).map(function (key) {
+                    return '<option value="' + key + '" ' +
+                      (appointment && appointment.sessionType === key
+                        ? 'selected'
+                        : '') + '>' +
+                      App.escape(App.labels.sessionTypes[key]) +
+                    '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+            '</div>' +
+
+            '<div class="field-row">' +
+              '<div class="field">' +
+                '<label>شیوه برگزاری</label>' +
+                '<select class="input" name="method">' +
+                  '<option value="in_person" ' +
+                    (!appointment || appointment.method === 'in_person'
+                      ? 'selected'
+                      : '') + '>حضوری</option>' +
+                  '<option value="online" ' +
+                    (appointment && appointment.method === 'online'
+                      ? 'selected'
+                      : '') + '>آنلاین</option>' +
+                '</select>' +
+              '</div>' +
+
+              '<div class="field">' +
+                '<label>وضعیت</label>' +
+                '<select class="input" name="status">' +
+                  Object.keys(App.labels.appointmentStatus).map(function (key) {
+                    return '<option value="' + key + '" ' +
+                      ((appointment && appointment.status === key) ||
+                      (!appointment && key === 'pending')
+                        ? 'selected'
+                        : '') + '>' +
+                      App.escape(App.labels.appointmentStatus[key]) +
+                    '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+            '</div>' +
+
+            '<div class="field">' +
+              '<label>توضیحات درخواست</label>' +
+              '<textarea class="input" name="requestNotes" maxlength="1500">' +
+                App.escape(appointment ? appointment.requestNotes || '' : '') +
+              '</textarea>' +
+            '</div>' +
+
+            '<div class="field">' +
+              '<label>توضیحات تصمیم‌گیری</label>' +
+              '<textarea class="input" name="decisionNotes" maxlength="1500">' +
+                App.escape(appointment ? appointment.decisionNotes || '' : '') +
+              '</textarea>' +
+            '</div>' +
+          '</form>',
+        footer:
+          '<button class="btn btn-ghost" type="button" data-close-modal>انصراف</button>' +
+          '<button class="btn btn-primary" type="button" id="save-appointment">ذخیره</button>'
+      });
+
+      var form = App.$('#appointment-form');
+      var save = App.$('#save-appointment');
+
+      save.addEventListener('click', function () {
+        if (!App.validateRequired(form)) return;
+
+        var data = App.formData(form);
+        var startAt = data.date + 'T' + data.time + ':00';
+
+        if (isNaN(new Date(startAt).getTime())) {
+          App.toast('تاریخ یا ساعت نوبت معتبر نیست.', 'error');
+          return;
+        }
+
+        save.disabled = true;
+
+        DB.getAll(DB.STORES.appointments)
+          .then(function (rows) {
+            var newStart = new Date(startAt).getTime();
+            var newEnd = newStart + Number(data.duration) * 60000;
+
+            var conflict = rows.find(function (row) {
+              if (
+                row.deleted === true ||
+                row.id === (appointment && appointment.id) ||
+                row.counselorId !== data.counselorId ||
+                ['cancelled', 'rejected'].indexOf(row.status) !== -1
+              ) {
+                return false;
+              }
+
+              var rowStartValue = row.startAt ||
+                (row.date + 'T' + (row.time || '00:00'));
+
+              var rowStart = new Date(rowStartValue).getTime();
+              var rowEnd = rowStart + Number(row.duration || 60) * 60000;
+
+              return newStart < rowEnd && newEnd > rowStart;
+            });
+
+            if (conflict) {
+              throw new Error(
+                'این مشاور در زمان انتخاب‌شده نوبت دیگری دارد.'
+              );
+            }
+
+            var payload = {
+              clientId: data.clientId,
+              counselorId: data.counselorId,
+              date: data.date,
+              time: data.time,
+              startAt: startAt,
+              duration: Number(data.duration),
+              sessionType: data.sessionType,
+              method: data.method,
+              status: data.status,
+              requestNotes: data.requestNotes,
+              decisionNotes: data.decisionNotes
+            };
+
+            if (appointment) {
+              return DB.update(
+                DB.STORES.appointments,
+                appointment.id,
+                payload,
+                user.id
+              );
+            }
+
+            return DB.add(
+              DB.STORES.appointments,
+              payload,
+              user.id
+            );
+          })
+          .then(function () {
+            App.closeModal();
+            App.toast('نوبت با موفقیت ذخیره شد.', 'success');
+            App.refresh();
+          })
+          .catch(function (error) {
+            save.disabled = false;
+            App.toast(error.message || 'ثبت نوبت ممکن نشد.', 'error');
+          });
+      });
+    }).catch(function (error) {
+      App.toast(error.message, 'error');
+    });
+  };
+
+})(window);
+
+/* پایان بخش ۲ از ۳ فایل app.js */
