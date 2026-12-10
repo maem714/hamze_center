@@ -1,0 +1,89 @@
+name: Build Hamzeh Center Mobile APK
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "mobile/**"
+      - ".github/workflows/build-android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hamzeh-center-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build Android Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - name: دریافت کدهای Hamzeh Center
+        uses: actions/checkout@v4
+
+      - name: آماده‌سازی Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: mobile/package.json
+
+      - name: آماده‌سازی Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          cache: "gradle"
+
+      - name: نصب وابستگی‌های Capacitor
+        run: npm install --no-audit --no-fund
+
+      - name: ساخت پروژه Android
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+
+      - name: بررسی فایل‌های اصلی برنامه
+        run: |
+          test -f www/index.html
+          test -f www/style.css
+          test -f www/db.js
+          test -f www/auth.js
+          test -f www/sync.js
+          test -f www/app.js
+          test -f www/manifest.webmanifest
+          test -f www/sw.js
+
+      - name: اجازه اجرای Gradle
+        run: chmod +x android/gradlew
+
+      - name: ساخت APK آزمایشی
+        run: |
+          cd android
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: تغییر نام APK
+        run: |
+          mkdir -p output
+          cp android/app/build/outputs/apk/debug/app-debug.apk \
+             output/Hamzeh-Center-Mobile-debug.apk
+
+      - name: ذخیره APK برای دانلود
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hamzeh-Center-Mobile-APK
+          path: mobile/output/Hamzeh-Center-Mobile-debug.apk
+          if-no-files-found: error
+          retention-days: 30
