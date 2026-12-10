@@ -2209,3 +2209,936 @@
 })(window);
 
 /* پایان بخش ۲ از ۳ فایل app.js */
+/* Hamzeh Center - app.js
+   بخش ۳ از ۳: پرداخت‌ها، پرونده، گزارش‌ها، پنل مراجع، پشتیبان‌گیری، تنظیمات و راه‌اندازی */
+
+(function (global) {
+  'use strict';
+
+  var App = global.HC;
+
+  if (!App) {
+    throw new Error('بخش اول app.js بارگذاری نشده است.');
+  }
+
+  /* =========================================================
+     پرداخت‌ها
+     ========================================================= */
+
+  App.pages.payments = function () {
+    App.requirePermission('payments_view');
+
+    return Promise.all([
+      App.getVisible(DB.STORES.payments),
+      DB.getAll(DB.STORES.clients),
+      DB.getAll(DB.STORES.appointments)
+    ]).then(function (parts) {
+      var payments = parts[0];
+      var clients = parts[1];
+      var appointments = parts[2];
+      var clientMap = {};
+      var appointmentMap = {};
+      var total = 0;
+
+      clients.forEach(function (row) { clientMap[row.id] = row; });
+      appointments.forEach(function (row) { appointmentMap[row.id] = row; });
+
+      payments.sort(function (a, b) {
+        return String(b.paidAt || b.createdAt).localeCompare(String(a.paidAt || a.createdAt));
+      });
+
+      total = payments.reduce(function (sum, row) {
+        return sum + Number(row.amount || 0);
+      }, 0);
+
+      var list = payments.length
+        ? payments.map(function (payment) {
+            var client = clientMap[payment.clientId];
+            var appointment = appointmentMap[payment.appointmentId];
+
+            return (
+              '<article class="list-item payment-row" data-id="' + App.escape(payment.id) + '">' +
+                '<div class="avatar">﷼</div>' +
+                '<div class="item-main">' +
+                  '<div class="item-title">' + App.escape(App.fullName(client)) + '</div>' +
+                  '<div class="item-sub">' +
+                    App.escape(App.labels.paymentMethods[payment.method] || payment.method || 'روش ثبت نشده') +
+                    ' • ' + App.formatDate(payment.paidAt || payment.createdAt, true) +
+                  '</div>' +
+                  '<div class="item-sub">' +
+                    (payment.trackingCode ? 'پیگیری: ' + App.escape(payment.trackingCode) : 'بدون شماره پیگیری') +
+                    (appointment ? ' • نوبت: ' + App.formatDate(appointment.startAt, true) : '') +
+                  '</div>' +
+                  '<div class="item-actions">' +
+                    (Auth.can('payments_edit', payment)
+                      ? '<button class="btn btn-outline btn-sm edit-payment" type="button">ویرایش</button>'
+                      : '') +
+                    (Auth.can('payments_delete', payment)
+                      ? '<button class="btn btn-danger-outline btn-sm delete-payment" type="button">حذف</button>'
+                      : '') +
+                  '</div>' +
+                '</div>' +
+                '<div class="item-meta">' +
+                  '<span class="amount">' + App.formatMoney(payment.amount) + '</span>' +
+                '</div>' +
+              '</article>'
+            );
+          }).join('')
+        : App.empty('پرداختی ثبت نشده است.', '💳');
+
+      return (
+        '<section class="page">' +
+          '<div class="stat-grid">' +
+            '<div class="stat-card stat-green stat-wide">' +
+              '<div class="stat-label">مجموع پرداخت‌های قابل مشاهده</div>' +
+              '<div class="stat-value">' + App.formatNumber(total) + ' <small>ریال</small></div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="toolbar">' +
+            '<div class="grow">' +
+              '<input class="search-input" id="payment-search" type="search" placeholder="جست‌وجوی نام، مبلغ یا شماره پیگیری">' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="list">' + list + '</div>' +
+
+          (Auth.can('payments_add')
+            ? '<button class="fab" id="add-payment" type="button" aria-label="ثبت پرداخت">+</button>'
+            : '') +
+        '</section>'
+      );
+    });
+  };
+
+  App.actions.payments = function () {
+    var search = App.$('#payment-search');
+
+    if (search) {
+      search.addEventListener('input', function () {
+        var q = App.normalizeDigits(search.value).trim().toLowerCase();
+
+        App.$$('.payment-row').forEach(function (row) {
+          row.hidden = q && App.normalizeDigits(row.textContent).toLowerCase().indexOf(q) === -1;
+        });
+      });
+    }
+
+    var add = App.$('#add-payment');
+
+    if (add) {
+      add.addEventListener('click', function () {
+        App.openPaymentForm();
+      });
+    }
+
+    App.$$('.payment-row').forEach(function (row) {
+      var id = row.getAttribute('data-id');
+      var edit = App.$('.edit-payment', row);
+      var remove = App.$('.delete-payment', row);
+
+      if (edit) {
+        edit.addEventListener('click', function () {
+          DB.get(DB.STORES.payments, id).then(App.openPaymentForm);
+        });
+      }
+
+      if (remove) {
+        remove.addEventListener('click', function () {
+          DB.get(DB.STORES.payments, id).then(function (payment) {
+            App.confirm('این پرداخت حذف شود؟', function () {
+              App.requirePermission('payments_delete', payment);
+              return DB.update(DB.STORES.payments, id, { deleted: true }, Auth.currentUser().id).then(function () {
+                App.toast('پرداخت حذف شد.', 'success');
+                App.refresh();
+              });
+            }, true);
+          });
+        });
+      }
+    });
+  };
+
+  App.openPaymentForm = function (payment) {
+    App.requirePermission(payment ? 'payments_edit' : 'payments_add', payment);
+
+    Promise.all([
+      App.getVisible(DB.STORES.clients),
+      App.getVisible(DB.STORES.appointments)
+    ]).then(function (parts) {
+      var clients = parts[0].filter(App.isActiveRecord);
+      var appointments = parts[1].filter(App.isActiveRecord);
+
+      if (!clients.length) throw new Error('ابتدا یک مراجع ثبت کنید.');
+
+      App.modal({
+        title: payment ? 'ویرایش پرداخت' : 'ثبت پرداخت',
+        fixed: true,
+        body:
+          '<form id="payment-form" class="form">' +
+            '<div class="field">' +
+              '<label>مراجع <span class="req">*</span></label>' +
+              '<select class="input" name="clientId" required>' +
+                '<option value="">انتخاب کنید</option>' +
+                clients.map(function (client) {
+                  return '<option value="' + App.escape(client.id) + '" ' +
+                    (payment && payment.clientId === client.id ? 'selected' : '') + '>' +
+                    App.escape(App.fullName(client)) +
+                  '</option>';
+                }).join('') +
+              '</select>' +
+            '</div>' +
+
+            '<div class="field">' +
+              '<label>نوبت مرتبط</label>' +
+              '<select class="input" name="appointmentId">' +
+                '<option value="">بدون نوبت مشخص</option>' +
+                appointments.map(function (appointment) {
+                  return '<option value="' + App.escape(appointment.id) + '" ' +
+                    (payment && payment.appointmentId === appointment.id ? 'selected' : '') + '>' +
+                    App.formatDate(appointment.startAt || appointment.date, true) +
+                  '</option>';
+                }).join('') +
+              '</select>' +
+            '</div>' +
+
+            '<div class="field-row">' +
+              '<div class="field">' +
+                '<label>مبلغ به ریال <span class="req">*</span></label>' +
+                '<input class="input input-ltr" name="amount" inputmode="numeric" required value="' +
+                  App.escape(payment ? payment.amount || '' : '') + '">' +
+              '</div>' +
+              '<div class="field">' +
+                '<label>روش پرداخت</label>' +
+                '<select class="input" name="method">' +
+                  Object.keys(App.labels.paymentMethods).map(function (key) {
+                    return '<option value="' + key + '" ' +
+                      (payment && payment.method === key ? 'selected' : '') + '>' +
+                      App.escape(App.labels.paymentMethods[key]) +
+                    '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+            '</div>' +
+
+            '<div class="field-row">' +
+              '<div class="field">' +
+                '<label>تاریخ پرداخت</label>' +
+                '<input class="input input-ltr" name="paidAt" type="datetime-local" value="' +
+                  App.escape(App.dateTimeLocal(payment ? payment.paidAt || payment.createdAt : new Date().toISOString())) + '">' +
+              '</div>' +
+              '<div class="field">' +
+                '<label>شماره پیگیری</label>' +
+                '<input class="input input-ltr" name="trackingCode" value="' +
+                  App.escape(payment ? payment.trackingCode || '' : '') + '">' +
+              '</div>' +
+            '</div>' +
+          '</form>',
+        footer:
+          '<button class="btn btn-ghost" type="button" data-close-modal>انصراف</button>' +
+          '<button class="btn btn-primary" type="button" id="save-payment">ذخیره</button>'
+      });
+
+      var form = App.$('#payment-form');
+      var save = App.$('#save-payment');
+
+      save.addEventListener('click', function () {
+        if (!App.validateRequired(form)) return;
+
+        var data = App.formData(form);
+        var amount = Number(App.normalizeDigits(data.amount).replace(/[,\s]/g, ''));
+
+        if (!amount || amount < 0) {
+          App.toast('مبلغ پرداخت معتبر نیست.', 'error');
+          return;
+        }
+
+        save.disabled = true;
+
+        var payload = {
+          clientId: data.clientId,
+          appointmentId: data.appointmentId || '',
+          amount: amount,
+          method: data.method,
+          paidAt: data.paidAt ? new Date(data.paidAt).toISOString() : new Date().toISOString(),
+          trackingCode: data.trackingCode
+        };
+
+        Promise.resolve(payment
+          ? DB.update(DB.STORES.payments, payment.id, payload, Auth.currentUser().id)
+          : DB.add(DB.STORES.payments, payload, Auth.currentUser().id)
+        ).then(function () {
+          App.closeModal();
+          App.toast('پرداخت ذخیره شد.', 'success');
+          App.refresh();
+        }).catch(function (error) {
+          save.disabled = false;
+          App.toast(error.message || 'ثبت پرداخت ممکن نشد.', 'error');
+        });
+      });
+    }).catch(function (error) {
+      App.toast(error.message, 'error');
+    });
+  };
+
+  /* =========================================================
+     پرونده محرمانه و گزارش جلسات
+     ========================================================= */
+
+  App.pages.notes = function () {
+    App.requirePermission('notes_view');
+
+    return App.renderClinicalList({
+      store: DB.STORES.notes,
+      title: 'یادداشت محرمانه',
+      empty: 'یادداشت محرمانه‌ای ثبت نشده است.',
+      icon: '🔒',
+      addPermission: 'notes_add',
+      editPermission: 'notes_edit',
+      deletePermission: 'notes_delete',
+      form: App.openNoteForm,
+      body: function (row) {
+        return App.escape(row.text || '');
+      }
+    });
+  };
+
+  App.pages.reports = function () {
+    App.requirePermission('reports_view');
+
+    return App.renderClinicalList({
+      store: DB.STORES.reports,
+      title: 'گزارش جلسه',
+      empty: 'گزارش جلسه‌ای ثبت نشده است.',
+      icon: '📝',
+      addPermission: 'reports_add',
+      editPermission: 'reports_edit',
+      deletePermission: 'reports_delete',
+      form: App.openReportForm,
+      body: function (row) {
+        return '<strong>خلاصه:</strong> ' + App.escape(row.summary || '') +
+          '<br><strong>برنامه جلسه بعد:</strong> ' + App.escape(row.nextPlan || '');
+      }
+    });
+  };
+
+  App.renderClinicalList = function (cfg) {
+    return Promise.all([
+      App.getVisible(cfg.store),
+      DB.getAll(DB.STORES.clients),
+      DB.getAll(DB.STORES.users),
+      DB.getAll(DB.STORES.appointments)
+    ]).then(function (parts) {
+      var rows = parts[0];
+      var clients = parts[1];
+      var users = parts[2];
+      var appointments = parts[3];
+      var clientMap = {};
+      var userMap = {};
+      var appointmentMap = {};
+
+      clients.forEach(function (row) { clientMap[row.id] = row; });
+      users.forEach(function (row) { userMap[row.id] = row; });
+      appointments.forEach(function (row) { appointmentMap[row.id] = row; });
+
+      rows.sort(function (a, b) {
+        return String(b.createdAt).localeCompare(String(a.createdAt));
+      });
+
+      var list = rows.length
+        ? rows.map(function (row) {
+            var client = clientMap[row.clientId];
+            var counselor = userMap[row.counselorId];
+            var appointment = appointmentMap[row.appointmentId];
+
+            return (
+              '<article class="card note-card confidential clinical-row" data-id="' + App.escape(row.id) + '">' +
+                '<div class="note-meta">' +
+                  '<span>' + App.escape(App.fullName(client)) + '</span>' +
+                  '<span>' + App.escape(App.fullName(counselor)) + '</span>' +
+                  '<span>' + App.formatDate(row.createdAt, true) + '</span>' +
+                  (appointment ? '<span>نوبت: ' + App.formatDate(appointment.startAt, true) + '</span>' : '') +
+                '</div>' +
+                '<div class="note-text">' + cfg.body(row) + '</div>' +
+                '<div class="item-actions">' +
+                  (Auth.can(cfg.editPermission, row)
+                    ? '<button class="btn btn-outline btn-sm edit-clinical" type="button">ویرایش</button>'
+                    : '') +
+                  (Auth.can(cfg.deletePermission, row)
+                    ? '<button class="btn btn-danger-outline btn-sm delete-clinical" type="button">حذف</button>'
+                    : '') +
+                '</div>' +
+              '</article>'
+            );
+          }).join('')
+        : App.empty(cfg.empty, cfg.icon);
+
+      return (
+        '<section class="page">' +
+          '<div class="notice notice-danger">' +
+            'این بخش محرمانه است. نسخه فعلی برای اطلاعات واقعی درمانی مناسب نیست مگر رمزنگاری محلی تکمیل شود.' +
+          '</div>' +
+          '<div class="list">' + list + '</div>' +
+          (Auth.can(cfg.addPermission)
+            ? '<button class="fab" id="add-clinical" type="button" aria-label="افزودن">+</button>'
+            : '') +
+        '</section>'
+      );
+    });
+  };
+
+  App.actions.notes = function () { App.bindClinicalActions(DB.STORES.notes, App.openNoteForm, 'notes_delete'); };
+  App.actions.reports = function () { App.bindClinicalActions(DB.STORES.reports, App.openReportForm, 'reports_delete'); };
+
+  App.bindClinicalActions = function (store, formFn, deletePermission) {
+    var add = App.$('#add-clinical');
+
+    if (add) add.addEventListener('click', function () { formFn(); });
+
+    App.$$('.clinical-row').forEach(function (row) {
+      var id = row.getAttribute('data-id');
+      var edit = App.$('.edit-clinical', row);
+      var del = App.$('.delete-clinical', row);
+
+      if (edit) {
+        edit.addEventListener('click', function () {
+          DB.get(store, id).then(formFn);
+        });
+      }
+
+      if (del) {
+        del.addEventListener('click', function () {
+          DB.get(store, id).then(function (record) {
+            App.confirm('این مورد حذف شود؟', function () {
+              App.requirePermission(deletePermission, record);
+              return DB.update(store, id, { deleted: true }, Auth.currentUser().id).then(function () {
+                App.toast('حذف شد.', 'success');
+                App.refresh();
+              });
+            }, true);
+          });
+        });
+      }
+    });
+  };
+
+  App.clinicalSelects = function (record) {
+    return Promise.all([
+      App.getVisible(DB.STORES.clients),
+      App.getVisible(DB.STORES.appointments),
+      DB.getAll(DB.STORES.users)
+    ]).then(function (parts) {
+      var clients = parts[0].filter(App.isActiveRecord);
+      var appointments = parts[1].filter(App.isActiveRecord);
+      var counselors = parts[2].filter(function (u) {
+        return u.role === 'counselor' && u.active !== false && u.deleted !== true;
+      });
+
+      if (Auth.currentUser().role === 'counselor') {
+        counselors = counselors.filter(function (u) { return u.id === Auth.currentUser().id; });
+      }
+
+      return { clients: clients, appointments: appointments, counselors: counselors };
+    });
+  };
+
+  App.openNoteForm = function (note) {
+    App.requirePermission(note ? 'notes_edit' : 'notes_add', note);
+
+    App.clinicalSelects(note).then(function (data) {
+      App.modal({
+        title: note ? 'ویرایش یادداشت محرمانه' : 'ثبت یادداشت محرمانه',
+        fixed: true,
+        body:
+          '<form id="note-form" class="form">' +
+            App.relationFields(data, note) +
+            '<div class="field">' +
+              '<label>یادداشت محرمانه <span class="req">*</span></label>' +
+              '<textarea class="input" name="text" required maxlength="4000">' +
+                App.escape(note ? note.text || '' : '') +
+              '</textarea>' +
+            '</div>' +
+          '</form>',
+        footer:
+          '<button class="btn btn-ghost" type="button" data-close-modal>انصراف</button>' +
+          '<button class="btn btn-primary" type="button" id="save-note">ذخیره</button>'
+      });
+
+      App.$('#save-note').addEventListener('click', function () {
+        var form = App.$('#note-form');
+        if (!App.validateRequired(form)) return;
+
+        var d = App.formData(form);
+        var payload = {
+          clientId: d.clientId,
+          counselorId: d.counselorId,
+          appointmentId: d.appointmentId || '',
+          text: d.text
+        };
+
+        var op = note
+          ? DB.update(DB.STORES.notes, note.id, payload, Auth.currentUser().id)
+          : DB.add(DB.STORES.notes, payload, Auth.currentUser().id);
+
+        op.then(function () {
+          App.closeModal();
+          App.toast('یادداشت ذخیره شد.', 'success');
+          App.refresh();
+        }).catch(function (error) { App.toast(error.message, 'error'); });
+      });
+    });
+  };
+
+  App.openReportForm = function (report) {
+    App.requirePermission(report ? 'reports_edit' : 'reports_add', report);
+
+    App.clinicalSelects(report).then(function (data) {
+      App.modal({
+        title: report ? 'ویرایش گزارش جلسه' : 'ثبت گزارش جلسه',
+        fixed: true,
+        body:
+          '<form id="report-form" class="form">' +
+            App.relationFields(data, report) +
+            App.textareaField('summary', 'خلاصه جلسه', report && report.summary, true) +
+            App.textareaField('interventions', 'مداخلات انجام‌شده', report && report.interventions, false) +
+            App.textareaField('clientReaction', 'واکنش مراجع', report && report.clientReaction, false) +
+            App.textareaField('homework', 'تکالیف جلسه', report && report.homework, false) +
+            App.textareaField('nextPlan', 'برنامه جلسه بعد', report && report.nextPlan, false) +
+          '</form>',
+        footer:
+          '<button class="btn btn-ghost" type="button" data-close-modal>انصراف</button>' +
+          '<button class="btn btn-primary" type="button" id="save-report">ذخیره</button>'
+      });
+
+      App.$('#save-report').addEventListener('click', function () {
+        var form = App.$('#report-form');
+        if (!App.validateRequired(form)) return;
+
+        var d = App.formData(form);
+        var payload = {
+          clientId: d.clientId,
+          counselorId: d.counselorId,
+          appointmentId: d.appointmentId || '',
+          summary: d.summary,
+          interventions: d.interventions,
+          clientReaction: d.clientReaction,
+          homework: d.homework,
+          nextPlan: d.nextPlan
+        };
+
+        var op = report
+          ? DB.update(DB.STORES.reports, report.id, payload, Auth.currentUser().id)
+          : DB.add(DB.STORES.reports, payload, Auth.currentUser().id);
+
+        op.then(function () {
+          App.closeModal();
+          App.toast('گزارش جلسه ذخیره شد.', 'success');
+          App.refresh();
+        }).catch(function (error) { App.toast(error.message, 'error'); });
+      });
+    });
+  };
+
+  App.relationFields = function (data, record) {
+    return (
+      '<div class="field">' +
+        '<label>مراجع <span class="req">*</span></label>' +
+        '<select class="input" name="clientId" required>' +
+          '<option value="">انتخاب کنید</option>' +
+          data.clients.map(function (client) {
+            return '<option value="' + App.escape(client.id) + '" ' +
+              (record && record.clientId === client.id ? 'selected' : '') + '>' +
+              App.escape(App.fullName(client)) +
+            '</option>';
+          }).join('') +
+        '</select>' +
+      '</div>' +
+
+      '<div class="field">' +
+        '<label>مشاور <span class="req">*</span></label>' +
+        '<select class="input" name="counselorId" required>' +
+          '<option value="">انتخاب کنید</option>' +
+          data.counselors.map(function (c) {
+            var selected = record ? record.counselorId === c.id : Auth.currentUser().id === c.id;
+            return '<option value="' + App.escape(c.id) + '" ' + (selected ? 'selected' : '') + '>' +
+              App.escape(App.fullName(c)) +
+            '</option>';
+          }).join('') +
+        '</select>' +
+      '</div>' +
+
+      '<div class="field">' +
+        '<label>نوبت مرتبط</label>' +
+        '<select class="input" name="appointmentId">' +
+          '<option value="">بدون نوبت مشخص</option>' +
+          data.appointments.map(function (a) {
+            return '<option value="' + App.escape(a.id) + '" ' +
+              (record && record.appointmentId === a.id ? 'selected' : '') + '>' +
+              App.formatDate(a.startAt || a.date, true) +
+            '</option>';
+          }).join('') +
+        '</select>' +
+      '</div>'
+    );
+  };
+
+  App.textareaField = function (name, label, value, required) {
+    return (
+      '<div class="field">' +
+        '<label>' + App.escape(label) + (required ? ' <span class="req">*</span>' : '') + '</label>' +
+        '<textarea class="input" name="' + App.escape(name) + '" maxlength="4000" ' +
+          (required ? 'required' : '') + '>' +
+          App.escape(value || '') +
+        '</textarea>' +
+      '</div>'
+    );
+  };
+
+  /* =========================================================
+     پنل مراجع
+     ========================================================= */
+
+  App.pages.clientPanel = function () {
+    var user = Auth.currentUser();
+
+    if (!user || user.role !== 'client') {
+      throw new Error('این بخش فقط برای مراجع فعال است.');
+    }
+
+    return Promise.all([
+      DB.get(DB.STORES.clients, user.clientId),
+      App.getVisible(DB.STORES.appointments),
+      App.getVisible(DB.STORES.payments)
+    ]).then(function (parts) {
+      var client = parts[0];
+      var appointments = parts[1];
+      var payments = parts[2];
+      var total = payments.reduce(function (sum, row) { return sum + Number(row.amount || 0); }, 0);
+
+      var appointmentList = appointments.length
+        ? appointments.map(function (a) {
+            return (
+              '<div class="list-item">' +
+                '<div class="item-main">' +
+                  '<div class="item-title">' + App.formatDate(a.startAt || a.date, true) + '</div>' +
+                  '<div class="item-sub">' +
+                    App.escape(App.labels.sessionTypes[a.sessionType] || a.sessionType || 'جلسه') +
+                    ' • ' +
+                    App.escape(App.labels.methods[a.method] || a.method || '') +
+                  '</div>' +
+                '</div>' +
+                App.statusBadge(a.status) +
+              '</div>'
+            );
+          }).join('')
+        : App.empty('نوبتی برای شما ثبت نشده است.', '📅');
+
+      return (
+        '<section class="page">' +
+          '<div class="welcome">' +
+            '<h2 class="welcome-title">' + App.escape(App.fullName(client)) + '</h2>' +
+            '<p class="welcome-sub">پنل اختصاصی مراجع</p>' +
+          '</div>' +
+
+          '<div class="stat-grid">' +
+            '<div class="stat-card">' +
+              '<div class="stat-label">نوبت‌های من</div>' +
+              '<div class="stat-value">' + App.formatNumber(appointments.length) + '</div>' +
+            '</div>' +
+            '<div class="stat-card stat-green">' +
+              '<div class="stat-label">پرداخت‌های من</div>' +
+              '<div class="stat-value">' + App.formatNumber(total) + ' <small>ریال</small></div>' +
+            '</div>' +
+          '</div>' +
+
+          '<h3 class="section-title">نوبت‌های من</h3>' +
+          '<div class="list">' + appointmentList + '</div>' +
+        '</section>'
+      );
+    });
+  };
+
+  /* =========================================================
+     گزارش مدیریتی
+     ========================================================= */
+
+  App.pages.analytics = function () {
+    App.requirePermission('analytics');
+
+    return Promise.all([
+      App.getVisible(DB.STORES.clients),
+      App.getVisible(DB.STORES.appointments),
+      App.getVisible(DB.STORES.payments),
+      DB.getAll(DB.STORES.users)
+    ]).then(function (parts) {
+      var clients = parts[0];
+      var appointments = parts[1];
+      var payments = parts[2];
+      var users = parts[3].filter(App.isActiveRecord);
+      var totalIncome = payments.reduce(function (sum, p) { return sum + Number(p.amount || 0); }, 0);
+      var counts = { pending: 0, approved: 0, rejected: 0, cancelled: 0, done: 0 };
+
+      appointments.forEach(function (a) {
+        counts[a.status] = (counts[a.status] || 0) + 1;
+      });
+
+      var counselorStats = users
+        .filter(function (u) { return u.role === 'counselor'; })
+        .map(function (u) {
+          var n = appointments.filter(function (a) { return a.counselorId === u.id; }).length;
+          return { name: App.fullName(u), count: n };
+        })
+        .sort(function (a, b) { return b.count - a.count; });
+
+      var max = Math.max.apply(null, counselorStats.map(function (x) { return x.count; }).concat([1]));
+
+      return (
+        '<section class="page">' +
+          '<div class="stat-grid">' +
+            '<div class="stat-card"><div class="stat-label">مراجعان</div><div class="stat-value">' + App.formatNumber(clients.length) + '</div></div>' +
+            '<div class="stat-card stat-navy"><div class="stat-label">کل نوبت‌ها</div><div class="stat-value">' + App.formatNumber(appointments.length) + '</div></div>' +
+            '<div class="stat-card stat-green"><div class="stat-label">انجام‌شده</div><div class="stat-value">' + App.formatNumber(counts.done) + '</div></div>' +
+            '<div class="stat-card stat-red"><div class="stat-label">لغوشده</div><div class="stat-value">' + App.formatNumber(counts.cancelled) + '</div></div>' +
+            '<div class="stat-card stat-amber"><div class="stat-label">در انتظار</div><div class="stat-value">' + App.formatNumber(counts.pending) + '</div></div>' +
+            '<div class="stat-card stat-green stat-wide"><div class="stat-label">درآمد کل</div><div class="stat-value">' + App.formatNumber(totalIncome) + ' <small>ریال</small></div></div>' +
+          '</div>' +
+
+          '<div class="card">' +
+            '<h3 class="card-title">عملکرد مشاوران</h3>' +
+            '<div class="bar-chart mt">' +
+              (counselorStats.length ? counselorStats.map(function (row) {
+                var w = Math.round((row.count / max) * 100);
+                return '<div class="bar-row">' +
+                  '<div class="bar-label">' + App.escape(row.name) + '</div>' +
+                  '<div class="bar-track"><div class="bar-fill" style="width:' + w + '%"></div></div>' +
+                  '<div class="bar-value">' + App.formatNumber(row.count) + '</div>' +
+                '</div>';
+              }).join('') : App.empty('مشاوری ثبت نشده است.', '📊')) +
+            '</div>' +
+          '</div>' +
+        '</section>'
+      );
+    });
+  };
+
+  /* =========================================================
+     پشتیبان‌گیری و تنظیمات
+     ========================================================= */
+
+  App.pages.backup = function () {
+    App.requirePermission('backup');
+
+    return Promise.resolve(
+      '<section class="page">' +
+        '<div class="notice notice-warning">' +
+          'فایل پشتیبان JSON در این نسخه رمزنگاری نشده است. از ثبت اطلاعات واقعی مراجعان در نسخه آزمایشی خودداری کنید.' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<h2 class="card-title">خروجی گرفتن از اطلاعات</h2>' +
+          '<p class="muted small mb">یک فایل JSON از داده‌های محلی ساخته می‌شود.</p>' +
+          '<button class="btn btn-primary btn-block" id="export-backup" type="button">ساخت فایل پشتیبان</button>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<h2 class="card-title">بازیابی اطلاعات</h2>' +
+          '<p class="muted small mb">حالت امن، اطلاعات فایل را با اطلاعات فعلی ادغام می‌کند و چیزی را حذف نمی‌کند.</p>' +
+          '<input class="input" id="import-file" type="file" accept="application/json,.json">' +
+          '<button class="btn btn-outline btn-block mt" id="import-merge" type="button">بازیابی امن و ادغام</button>' +
+        '</div>' +
+      '</section>'
+    );
+  };
+
+  App.actions.backup = function () {
+    var exportButton = App.$('#export-backup');
+    var importButton = App.$('#import-merge');
+    var importFile = App.$('#import-file');
+
+    if (exportButton) {
+      exportButton.addEventListener('click', function () {
+        DB.exportString().then(function (text) {
+          var blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'hamzeh-center-backup-' + App.today() + '.json';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          App.toast('فایل پشتیبان ساخته شد.', 'success');
+        }).catch(function (error) {
+          App.toast(error.message || 'خروجی گرفتن ممکن نشد.', 'error');
+        });
+      });
+    }
+
+    if (importButton) {
+      importButton.addEventListener('click', function () {
+        var file = importFile && importFile.files && importFile.files[0];
+
+        if (!file) {
+          App.toast('ابتدا فایل پشتیبان را انتخاب کنید.', 'error');
+          return;
+        }
+
+        var reader = new FileReader();
+
+        reader.onload = function () {
+          App.confirm('اطلاعات فایل با اطلاعات فعلی ادغام شود؟ چیزی حذف نمی‌شود.', function () {
+            return DB.importAll(reader.result, 'merge').then(function (res) {
+              App.toast('بازیابی انجام شد. افزوده: ' + res.inserted + '، به‌روزرسانی: ' + res.updated, 'success');
+              App.refresh();
+            });
+          });
+        };
+
+        reader.onerror = function () {
+          App.toast('خواندن فایل ممکن نشد.', 'error');
+        };
+
+        reader.readAsText(file);
+      });
+    }
+  };
+
+  App.pages.settings = function () {
+    App.requirePermission('settings');
+
+    return Sync.getServerUrl().then(function (url) {
+      return (
+        '<section class="page">' +
+          '<div class="card">' +
+            '<h2 class="card-title">تغییر رمز عبور من</h2>' +
+            '<form id="password-form" class="form mt">' +
+              '<div class="field"><label>رمز فعلی</label><input class="input input-ltr" name="oldPassword" type="password" required></div>' +
+              '<div class="field"><label>رمز جدید</label><input class="input input-ltr" name="newPassword" type="password" required minlength="8"></div>' +
+              '<button class="btn btn-primary btn-block" type="submit">تغییر رمز</button>' +
+            '</form>' +
+          '</div>' +
+
+          '<div class="card">' +
+            '<h2 class="card-title">تنظیمات اتصال آنلاین آینده</h2>' +
+            '<form id="server-form" class="form mt">' +
+              '<div class="field"><label>آدرس سرور</label><input class="input input-ltr" name="serverUrl" placeholder="https://example.com" value="' + App.escape(url || '') + '"></div>' +
+              '<div class="field"><label>توکن دسترسی</label><input class="input input-ltr" name="token" type="password"></div>' +
+              '<button class="btn btn-outline btn-block" type="submit">ذخیره اتصال</button>' +
+            '</form>' +
+          '</div>' +
+        '</section>'
+      );
+    });
+  };
+
+  App.actions.settings = function () {
+    var passForm = App.$('#password-form');
+    var serverForm = App.$('#server-form');
+
+    if (passForm) {
+      passForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+
+        if (!App.validateRequired(passForm)) return;
+
+        var data = App.formData(passForm);
+
+        Auth.changePassword(Auth.currentUser().id, data.oldPassword, data.newPassword)
+          .then(function () {
+            passForm.reset();
+            App.toast('رمز عبور تغییر کرد.', 'success');
+          })
+          .catch(function (error) {
+            App.toast(error.message, 'error');
+          });
+      });
+    }
+
+    if (serverForm) {
+      serverForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+
+        var data = App.formData(serverForm);
+
+        Sync.setServer(data.serverUrl, data.token)
+          .then(function () {
+            App.toast('تنظیمات اتصال ذخیره شد.', 'success');
+          })
+          .catch(function (error) {
+            App.toast(error.message, 'error');
+          });
+      });
+    }
+  };
+
+  /* =========================================================
+     راه‌اندازی نهایی
+     ========================================================= */
+
+  App.bindShell = function () {
+    var menu = App.$('#menu-btn');
+    var close = App.$('#drawer-close');
+    var backdrop = App.$('#drawer-backdrop');
+    var logout = App.$('#logout-btn');
+    var lock = App.$('#lock-btn');
+
+    if (menu) menu.addEventListener('click', App.openDrawer);
+    if (close) close.addEventListener('click', App.closeDrawer);
+    if (backdrop) backdrop.addEventListener('click', App.closeDrawer);
+
+    if (logout) {
+      logout.addEventListener('click', function () {
+        App.confirm('از حساب خارج شوید؟', function () {
+          Auth.logout();
+          App.showLogin();
+        });
+      });
+    }
+
+    if (lock) {
+      lock.addEventListener('click', function () {
+        Auth.lockApp();
+      });
+    }
+  };
+
+  App.init = function () {
+    var splash = App.$('#splash');
+
+    DB.open()
+      .then(function () {
+        return Auth.ensureDefaultAdmin();
+      })
+      .then(function () {
+        App.bindShell();
+        Auth.setLockCallback(App.showLock);
+        Sync.init();
+
+        if (Auth.isLoggedIn()) {
+          App.showApplication();
+        } else {
+          App.showLogin();
+        }
+
+        if (splash) splash.hidden = true;
+      })
+      .catch(function (error) {
+        if (splash) {
+          splash.innerHTML =
+            '<div class="auth-card">' +
+              '<h1 class="auth-title">خطا در راه‌اندازی</h1>' +
+              '<p class="form-error">' + App.escape(error.message || 'برنامه اجرا نشد.') + '</p>' +
+            '</div>';
+        }
+      });
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', App.init);
+  } else {
+    App.init();
+  }
+
+})(window);
+
+/* پایان فایل app.js */
